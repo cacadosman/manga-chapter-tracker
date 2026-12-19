@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Manga Chapter Tracker",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Automatically tracks manga/manhwa/manhua chapters you read and exports your list to a MyAnimeList-compatible manga list XML.",
   "permissions": ["storage", "downloads"],
   "host_permissions": [
-    "https://comix.to/*",
+    "https://comix.li/*",
     "https://mangafire.to/*",
     "https://api.jikan.moe/*"
   ],
@@ -24,7 +24,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://comix.to/*"],
+      "matches": ["https://comix.li/*"],
       "js": ["src/content/tracker.js", "src/sites/comix.js"],
       "run_at": "document_idle"
     },

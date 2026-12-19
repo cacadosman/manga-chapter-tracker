@@ -47,19 +47,32 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const { isNew, entry } = await storage.saveChapter(msg.data);
           await refreshBadge();
           sendResponse({ ok: true });
-          // If this is a new entry without a MAL ID, try Jikan lookup.
-          if (isNew && !entry.malId && (entry.malLookedUp !== true)) {
+          // Enrich new entries: look up a missing MAL ID by title, or fetch a
+          // missing poster by MAL ID (e.g. MangaFire supplies the ID but no cover).
+          if (isNew && entry.malLookedUp !== true && (!entry.malId || !entry.poster)) {
             const tracker = await storage.getState();
             const lookupEnabled = tracker.settings.lookupMalIds !== false;
             if (lookupEnabled) {
               try {
-                const result = await jikan.lookupByTitle(entry.title);
-                if (result && !result.retry && result.malId) {
-                  await storage.setMalId(entry.key, result.malId, result.malUrl, result.poster);
-                } else if (result && result.retry) {
-                  // Rate limited; leave malLookedUp=false for retry next time.
+                if (entry.malId) {
+                  const result = await jikan.lookupById(entry.malId);
+                  if (result && !result.retry) {
+                    if (result.poster) {
+                      await storage.setMalId(entry.key, entry.malId, entry.malUrl || result.malUrl, result.poster);
+                    } else {
+                      await storage.markLookedUp(entry.key);
+                    }
+                  }
+                  // Rate limited/unavailable: leave malLookedUp=false for retry.
                 } else {
-                  await storage.markLookedUp(entry.key);
+                  const result = await jikan.lookupByTitle(entry.title);
+                  if (result && !result.retry && result.malId) {
+                    await storage.setMalId(entry.key, result.malId, result.malUrl, result.poster);
+                  } else if (result && result.retry) {
+                    // Rate limited; leave malLookedUp=false for retry next time.
+                  } else {
+                    await storage.markLookedUp(entry.key);
+                  }
                 }
               } catch (e) {
                 // Jikan unavailable; leave malLookedUp=false for retry next time.

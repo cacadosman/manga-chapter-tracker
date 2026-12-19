@@ -6,7 +6,7 @@ import { buildMalXml } from '../src/shared/mal-export.js';
 describe('buildMalXml', () => {
   const stateWithEntry = (maxChapter, malId, title, firstReadAt) => ({
     manga: {
-      'comix.to:nxy5': { source: 'comix.to', sourceId: 'nxy5', title, malId, maxChapter, firstReadAt: firstReadAt || (new Date('2026-01-02')).getTime() },
+      'comix.li:nxy5': { source: 'comix.li', sourceId: 'nxy5', title, malId, maxChapter, firstReadAt: firstReadAt || (new Date('2026-01-02')).getTime() },
     },
     settings: { autoTrack: true, malUserName: 'testuser' },
   });

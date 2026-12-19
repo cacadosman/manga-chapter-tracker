@@ -39,7 +39,7 @@ function loadBackground(chrome) {
   const code = bgSrc
     .replace(/^import { MSG }.*$/m, msgDef)
     .replace(/^import \* as storage.*$/m, 'const storage = (() => {\n' + inlineStorage + '\nreturn { getState: getState_background, setState: setState_bg, mangaKey: mangaKey_bg, saveChapter: saveChapter_bg, setChapter: setChapter_bg, setMalId: setMalId_bg, markLookedUp: markLookedUp_bg, deleteManga: deleteManga_bg, clearAll: clearAll_bg, setSetting: setSetting_bg, replaceState: replaceState_bg };\n})();')
-    .replace(/^import \* as jikan.*$/m, 'const jikan = { async lookupByTitle() { return null; } };')
+    .replace(/^import \* as jikan.*$/m, 'const jikan = { async lookupByTitle() { return null; }, async lookupById() { return null; } };')
     .replace(/^import { importFromMal }.*$/m, 'async function importFromMal(entries) { return { added: 0, updated: 0, total: (entries||[]).length, newKeys: [] }; }');
 
   new Function('chrome', code)(chrome);
@@ -62,9 +62,9 @@ describe('background message routing', () => {
   }
 
   it('SAVE_CHAPTER creates manga and returns ok', async () => {
-    const resp = await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'nxy5', title: 'JJK', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
+    const resp = await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'nxy5', title: 'JJK', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
     assert.ok(resp.ok);
-    assert.strictEqual(chrome.storage.local._mem.tracker.manga['comix.to:nxy5'].title, 'JJK');
+    assert.strictEqual(chrome.storage.local._mem.tracker.manga['comix.li:nxy5'].title, 'JJK');
     assert.strictEqual(chrome.action._badgeText(), '1');
   });
 
@@ -75,28 +75,28 @@ describe('background message routing', () => {
   });
 
   it('SET_CHAPTER updates maxChapter', async () => {
-    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'nxy5', chapterId: 'c10', chapterNumber: 10, detectedAt: ts(10) } });
-    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'nxy5', chapterId: 'c30', chapterNumber: 30, detectedAt: ts(30) } });
-    const resp = await dispatch('SET_CHAPTER', { key: 'comix.to:nxy5', chapterNumber: 10 });
+    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'nxy5', chapterId: 'c10', chapterNumber: 10, detectedAt: ts(10) } });
+    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'nxy5', chapterId: 'c30', chapterNumber: 30, detectedAt: ts(30) } });
+    const resp = await dispatch('SET_CHAPTER', { key: 'comix.li:nxy5', chapterNumber: 10 });
     assert.ok(resp.ok);
     const mem = chrome.storage.local._mem.tracker;
-    assert.strictEqual(mem.manga['comix.to:nxy5'].maxChapter, 10);
-    assert.strictEqual('c30' in mem.manga['comix.to:nxy5'].readChapters, false);
+    assert.strictEqual(mem.manga['comix.li:nxy5'].maxChapter, 10);
+    assert.strictEqual('c30' in mem.manga['comix.li:nxy5'].readChapters, false);
   });
 
   it('DELETE_MANGA removes entry', async () => {
-    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'delme', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
+    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'delme', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
     // Flush any pending Jikan lookup microtasks before deleting.
     await new Promise((r) => setTimeout(r, 50));
-    const resp = await dispatch('DELETE_MANGA', { key: 'comix.to:delme' });
+    const resp = await dispatch('DELETE_MANGA', { key: 'comix.li:delme' });
     assert.ok(resp.ok);
-    assert.strictEqual(chrome.storage.local._mem.tracker.manga['comix.to:delme'], undefined);
+    assert.strictEqual(chrome.storage.local._mem.tracker.manga['comix.li:delme'], undefined);
     assert.strictEqual(chrome.action._badgeText(), '');
   });
 
   it('CLEAR_ALL empties manga', async () => {
-    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'a', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
-    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'b', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
+    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'a', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
+    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'b', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
     const resp = await dispatch('CLEAR_ALL');
     assert.ok(resp.ok);
     assert.strictEqual(Object.keys(chrome.storage.local._mem.tracker.manga).length, 0);
@@ -129,7 +129,7 @@ describe('background message routing', () => {
   });
 
   it('onInstalled fires and badge reflects current state', async () => {
-    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.to', sourceId: 'x', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
+    await dispatch('SAVE_CHAPTER', { data: { source: 'comix.li', sourceId: 'x', chapterId: 'c1', chapterNumber: 1, detectedAt: ts(1) } });
     // Fire the installed listener and wait for it to complete
     await chrome.runtime.onInstalled._fire();
     assert.strictEqual(chrome.action._badgeText(), '1');

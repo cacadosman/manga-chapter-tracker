@@ -11,7 +11,7 @@ function loadAdapter(pagePath, docTitle, initialData) {
     <div id="app-root"></div>
     <script type="application/json" id="initial-data">${JSON.stringify(initialData)}</script>
   </body></html>`;
-  const dom = new JSDOM(html, { url: `https://comix.to${pagePath}` });
+  const dom = new JSDOM(html, { url: `https://comix.li${pagePath}` });
   const w = dom.window;
   w.MangaChapterTracker = { run() {} };
 
@@ -29,10 +29,10 @@ describe('comix adapter', () => {
         page: 'read',
         read: { mangaId: 7329, mangaHid: 'nxy5', chapterId: 5499060, chapterNumber: 1 },
         queries: {
-          '["manga","detail",7329]': {
+          '["manga","detail","nxy5"]': {
             hid: 'nxy5', title: 'Jujutsu Kaisen Modulo',
             links: { mal: 'https://myanimelist.net/manga/186597/' },
-            poster: { medium: 'https://static.comix.to/x/i/thumb.jpg' },
+            poster: { medium: '/images/covers/c9/26/thumb.jpg' },
           },
         },
       });
@@ -87,18 +87,27 @@ describe('comix adapter', () => {
     });
   });
 
+  describe('resolveUrl', () => {
+    it('resolves relative poster paths against the comix.li origin', () => {
+      assert.strictEqual(mod.resolveUrl('/images/covers/x.jpg'), 'https://comix.li/images/covers/x.jpg');
+    });
+    it('keeps absolute URLs unchanged', () => {
+      assert.strictEqual(mod.resolveUrl('https://cdn.example/x.jpg'), 'https://cdn.example/x.jpg');
+    });
+  });
+
   describe('adapter.extract()', () => {
     it('extracts full chapter info', () => {
       const info = mod.comixAdapter.extract();
       assert.ok(info);
-      assert.strictEqual(info.source, 'comix.to');
+      assert.strictEqual(info.source, 'comix.li');
       assert.strictEqual(info.sourceId, 'nxy5');
       assert.strictEqual(info.title, 'Jujutsu Kaisen Modulo');
       assert.strictEqual(info.chapterId, '5499060');
       assert.strictEqual(info.chapterNumber, 1);
       assert.strictEqual(info.malId, 186597);
       assert.strictEqual(info.malUrl, 'https://myanimelist.net/manga/186597/');
-      assert.ok(info.poster);
+      assert.strictEqual(info.poster, 'https://comix.li/images/covers/c9/26/thumb.jpg');
       assert.ok(info.detectedAt > 0);
     });
 

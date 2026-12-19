@@ -4,20 +4,55 @@
 (() => {
   'use strict';
 
+  const RETRY_DELAY = 500;
+  const MAX_RETRIES = 30;
+
   window.MangaChapterTracker = {
     run(adapter) {
       let lastPath = location.pathname;
       let timer = null;
+      let retryTimer = null;
+      let retryCount = 0;
       let lastKey = '';
+
+      function clearRetry() {
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        retryCount = 0;
+      }
+
+      function scheduleRetry() {
+        if (retryTimer) return;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          saveIfNeeded();
+        }, RETRY_DELAY);
+      }
 
       async function saveIfNeeded() {
         try {
           const { tracker } = await chrome.storage.local.get('tracker');
           const autoTrack = tracker && tracker.settings ? tracker.settings.autoTrack : true;
-          if (autoTrack === false) return;
+          if (autoTrack === false) {
+            retryCount = 0;
+            return;
+          }
 
           const info = adapter.extract();
-          if (!info) return;
+          if (!info) {
+            // Reader pages may render their metadata asynchronously (SPA).
+            // Retry for a bounded time while the path matches a reader route.
+            if (adapter.matchReader(location.pathname) && retryCount < MAX_RETRIES) {
+              retryCount++;
+              scheduleRetry();
+            } else {
+              retryCount = 0;
+            }
+            return;
+          }
+          retryCount = 0;
 
           const key = info.source + '|' + info.sourceId + '|' + info.chapterId;
           if (key === lastKey) return;
@@ -31,6 +66,7 @@
 
       function onChanged() {
         clearTimeout(timer);
+        clearRetry();
         timer = setTimeout(saveIfNeeded, 300);
       }
 

@@ -29,21 +29,95 @@ async function startupMerge(tracker) {
   }
 }
 
-// One-time migration: re-key entries from bare sourceId to composite source:sourceId.
+const LEGACY_SOURCE_ALIASES = { 'comix.to': 'comix.li' };
+const DEFAULT_SOURCE = 'comix.li';
+
+export function normalizeSource(source) {
+  if (!source) return DEFAULT_SOURCE;
+  return LEGACY_SOURCE_ALIASES[source] || source;
+}
+
+// Combine two entries for the same source:sourceId (e.g. legacy comix.to and
+// current comix.li entries colliding during migration). Keeps primary's key.
+function mergeEntries(primary, other) {
+  primary.readChapters = { ...(other.readChapters || {}), ...(primary.readChapters || {}) };
+
+  const mergedHistory = [...(primary.history || []), ...(other.history || [])];
+  const seen = new Set();
+  primary.history = mergedHistory
+    .sort((a, b) => (b.readAt || 0) - (a.readAt || 0))
+    .filter((h) => {
+      const k = h.chapterId;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .slice(0, HISTORY_CAP);
+
+  primary.maxChapter = Math.max(primary.maxChapter || 0, other.maxChapter || 0);
+  const firsts = [primary.firstReadAt, other.firstReadAt].filter((v) => typeof v === 'number' && v > 0);
+  if (firsts.length) primary.firstReadAt = Math.min(...firsts);
+  const created = [primary.createdAt, other.createdAt].filter((v) => typeof v === 'number' && v > 0);
+  if (created.length) primary.createdAt = Math.min(...created);
+
+  const primaryLast = primary.lastReadAt || 0;
+  if ((other.lastReadAt || 0) > primaryLast) {
+    primary.lastChapter = other.lastChapter;
+    primary.lastChapterId = other.lastChapterId;
+  }
+  primary.lastReadAt = Math.max(primaryLast, other.lastReadAt || 0);
+  primary.lastChapter = primary.lastChapter ?? other.lastChapter;
+  primary.lastChapterId = primary.lastChapterId ?? other.lastChapterId;
+
+  primary.title = (primary.title && primary.title.length >= 3) ? primary.title : (other.title || primary.title);
+  primary.poster = primary.poster || other.poster || null;
+  primary.malId = primary.malId || other.malId || null;
+  primary.malUrl = primary.malUrl || other.malUrl || null;
+  primary.mangaUrl = primary.mangaUrl || other.mangaUrl || null;
+  primary.malLookedUp = !!(primary.malLookedUp || other.malLookedUp);
+
+  const sources = new Set(
+    [...(primary.sources || []), ...(other.sources || []), primary.source, other.source]
+      .filter(Boolean)
+      .map(normalizeSource)
+  );
+  primary.sources = [...sources];
+  primary.updatedAt = Date.now();
+  return primary;
+}
+
+// Migration: normalize legacy sources (comix.to -> comix.li) and re-key
+// entries from bare sourceId to composite source:sourceId.
 function migrate(tracker) {
   const manga = tracker.manga;
   for (const key of Object.keys(manga)) {
     const entry = manga[key];
     if (!entry) continue;
-    const source = entry.source || 'comix.to';
+    const source = normalizeSource(entry.source || 'comix.to');
     const sourceId = entry.sourceId || entry.hid || key;
     if (!entry.sourceId) entry.sourceId = sourceId;
-    if (!entry.source) entry.source = source;
+    entry.source = source;
+    if (Array.isArray(entry.sources)) {
+      const seen = new Set();
+      entry.sources = entry.sources
+        .filter(Boolean)
+        .map((s) => normalizeSource(s))
+        .filter((s) => {
+          if (seen.has(s)) return false;
+          seen.add(s);
+          return true;
+        });
+    }
     const newKey = source + ':' + sourceId;
     entry.key = newKey;
     if (newKey !== key) {
-      manga[newKey] = entry;
-      delete manga[key];
+      if (manga[newKey]) {
+        mergeEntries(manga[newKey], entry);
+        delete manga[key];
+      } else {
+        manga[newKey] = entry;
+        delete manga[key];
+      }
     }
   }
 }
@@ -53,17 +127,18 @@ export async function setState(tracker) {
 }
 
 export function mangaKey(source, sourceId) {
-  return (source || 'comix.to') + ':' + sourceId;
+  return normalizeSource(source) + ':' + sourceId;
 }
 
 export async function saveChapter(info) {
   const tracker = await getState();
-  const key = mangaKey(info.source, info.sourceId);
+  const source = normalizeSource(info.source);
+  const key = mangaKey(source, info.sourceId);
   const existing = tracker.manga[key];
   const isNew = !existing;
   const entry = existing || {
     key,
-    source: info.source || 'comix.to',
+    source,
     sourceId: info.sourceId,
     title: info.title,
     malId: info.malId || null,

@@ -7,7 +7,7 @@ const jikanSrc = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'sh
 
 function loadJikan(fetchFn) {
   const code = jikanSrc.replace(/export /g, '');
-  const fn = new Function('fetch', code + '\nreturn { lookupByTitle };');
+  const fn = new Function('fetch', code + '\nreturn { lookupByTitle, lookupById };');
   return fn(fetchFn);
 }
 
@@ -132,5 +132,58 @@ describe('jikan lookupByTitle', () => {
     jikan = loadJikan(mockFetch);
     const result = await jikan.lookupByTitle('Test');
     assert.strictEqual(result, null);
+  });
+});
+
+describe('jikan lookupById', () => {
+  let jikan;
+
+  function makeJikan(handler) {
+    return loadJikan(handler);
+  }
+
+  it('constructs the correct URL and returns poster info', async () => {
+    let capturedUrl;
+    jikan = makeJikan(async (url) => {
+      capturedUrl = url;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            mal_id: 13,
+            url: 'https://myanimelist.net/manga/13/',
+            title_english: 'One Piece',
+            images: { jpg: { image_url: 'https://cdn.myanimelist.net/images/manga/3/168738.jpg' } },
+          },
+        }),
+      };
+    });
+    const result = await jikan.lookupById('13');
+    assert.strictEqual(capturedUrl, 'https://api.jikan.moe/v4/manga/13');
+    assert.ok(result);
+    assert.strictEqual(result.malId, 13);
+    assert.strictEqual(result.malUrl, 'https://myanimelist.net/manga/13/');
+    assert.strictEqual(result.poster, 'https://cdn.myanimelist.net/images/manga/3/168738.jpg');
+  });
+
+  it('returns retry on 429 rate limit', async () => {
+    jikan = makeJikan(async () => ({ ok: false, status: 429, json: async () => ({}) }));
+    const result = await jikan.lookupById(13);
+    assert.deepStrictEqual(result, { retry: true });
+  });
+
+  it('returns null for invalid IDs', async () => {
+    jikan = makeJikan(async () => ({ ok: true, status: 200, json: async () => ({ data: {} }) }));
+    assert.strictEqual(await jikan.lookupById(null), null);
+    assert.strictEqual(await jikan.lookupById(0), null);
+    assert.strictEqual(await jikan.lookupById('abc'), null);
+  });
+
+  it('returns null for missing data and network errors', async () => {
+    jikan = makeJikan(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    assert.strictEqual(await jikan.lookupById(42), null);
+    jikan = makeJikan(async () => { throw new Error('ENOTFOUND'); });
+    assert.strictEqual(await jikan.lookupById(42), null);
   });
 });

@@ -15,6 +15,6 @@ export const MSG = {
 export const HISTORY_CAP = 10;
 
 export const SITES = [
-  { id: 'comix.to', label: 'Comix.to', host: 'comix.to', url: 'https://comix.to/' },
+  { id: 'comix.li', label: 'Comix', host: 'comix.li', url: 'https://comix.li/' },
   { id: 'mangafire.to', label: 'MangaFire', host: 'mangafire.to', url: 'https://mangafire.to/' },
 ];

@@ -1,4 +1,4 @@
-// Comix.to site adapter. Loaded after src/content/tracker.js in the manifest.
+// Comix.li site adapter. Loaded after src/content/tracker.js in the manifest.
 // Registers itself with the generic tracker via window.MangaChapterTracker.
 (() => {
   'use strict';
@@ -7,7 +7,7 @@
   // number may be decimal (e.g. 15.5). chapterId is always numeric.
   const READER_RE = /^\/title\/([^/]+)\/(\d+)-chapter-([^/?#]+)/;
 
-  const SOURCE = 'comix.to';
+  const SOURCE = 'comix.li';
 
   function readInitialData() {
     try {
@@ -35,6 +35,17 @@
     const idx = t.lastIndexOf(' \u00b7 Ch.');
     if (idx > 0) return t.slice(0, idx).trim();
     return t;
+  }
+
+  // Poster paths are served relative to the site origin (e.g.
+  // "/images/covers/..."). Resolve them so popup <img> tags can load them.
+  function resolveUrl(raw) {
+    if (!raw) return raw;
+    try {
+      return new URL(raw, location.origin).href;
+    } catch (e) {
+      return raw;
+    }
   }
 
   const comixAdapter = {
@@ -70,7 +81,7 @@
           const mm = malUrl.match(/\/manga\/(\d+)/);
           if (mm) malId = parseInt(mm[1], 10);
         }
-        if (meta.poster && meta.poster.medium) poster = meta.poster.medium;
+        if (meta.poster && meta.poster.medium) poster = resolveUrl(meta.poster.medium);
       }
 
       return {
@@ -93,6 +104,6 @@
 
   // Node.js test exports (module is undefined in browser === no-op).
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { READER_RE, readInitialData, findMangaMeta, titleFromDocTitle, comixAdapter };
+    module.exports = { READER_RE, readInitialData, findMangaMeta, titleFromDocTitle, resolveUrl, comixAdapter };
   }
 })();

@@ -15,7 +15,7 @@ Manga reading sites can go down or disappear overnight, taking your reading prog
 - **MyAnimeList XML export** — Generates a `mangalist.xml` file matching the MyAnimeList manga list import schema. All entries have `update_on_import=1` so MAL actually processes them.
 - **JSON backup & restore** — Download a full backup of your tracked data and restore it on any machine.
 - **Multi-site support** — Tracks manga across multiple sites. Entries sharing the same MyAnimeList ID are automatically merged into one, combining reading history and keeping the best metadata from all sources. Sources are shown in each manga's detail panel. Designed to add more sites easily via the adapter pattern.
-- **MyAnimeList ID lookup** — When a manga from MangaFire or other sites without embedded MAL links is first tracked, the extension optionally queries the free [Jikan API](https://jikan.moe) to find its MyAnimeList ID and cover image. Can be disabled in settings.
+- **MyAnimeList ID lookup** — When a manga without an embedded MAL link is first tracked, the extension optionally queries the free [Jikan API](https://jikan.moe) to find its MyAnimeList ID and cover image. For sites that embed a MAL ID but no cover (e.g. MangaFire), the poster is fetched by MAL ID. Can be disabled in settings.
 - **Paginated list** — Shows 5 manga per page with prev/next navigation. Only the manga list scrolls &mdash; all controls stay visible.
 - **100% local storage** — All reading data lives in your browser via `chrome.storage.local`. No accounts or servers.
 
@@ -23,8 +23,10 @@ Manga reading sites can go down or disappear overnight, taking your reading prog
 
 | Site | URL | MAL link |
 |------|-----|----------|
-| Comix.to | `https://comix.to/` | Embedded in page data |
-| MangaFire | `https://mangafire.to/` | Jikan API lookup |
+| Comix | `https://comix.li/` | Embedded in page data |
+| MangaFire | `https://mangafire.to/` | Embedded in page data (`#syncData`); poster via Jikan API |
+
+> Existing `comix.to` entries are migrated automatically to `comix.li` when the extension updates.
 
 ## Install
 
@@ -79,21 +81,21 @@ src/
   shared/
     constants.js            Message types, storage key, site registry
     storage.js              Persistent storage (chrome.storage.local), migration, merge
-    jikan.js                Jikan API client (MAL ID lookup by title)
+    jikan.js                Jikan API client (MAL ID lookup by title or ID)
     mal-export.js           MyAnimeList XML export builder
     mal-import.js           MyAnimeList XML import parser + merge logic
     util.js                 Shared helpers (escaping, date formatting, etc.)
   content/
-    tracker.js              Generic tracker: SPA poll loop, auto-track check
+    tracker.js              Generic tracker: SPA poll loop, async retries, auto-track check
   sites/
-    comix.js                Comix.to adapter
-    mangafire.js            MangaFire adapter (two URL patterns)
+    comix.js                Comix.li adapter
+    mangafire.js            MangaFire adapter (SPA route + #syncData metadata)
 popup/
   popup.html                Popup UI
   popup.css                 Popup styles
   popup.js                  Popup logic (ES module, imports shared/)
 test/
-  *.test.js                 Unit tests (149 passing with node:test)
+  *.test.js                 Unit tests (160 passing with node:test)
   helpers/chrome-mock.js    Shared chrome.* mock for tests
 ```
 
@@ -108,13 +110,13 @@ The generic tracker handles the rest: checking the auto-track setting, deduplica
 
 ### Data model
 
-Each tracked manga is stored under a composite key `source:sourceId` (e.g. `comix.to:nxy5`):
+Each tracked manga is stored under a composite key `source:sourceId` (e.g. `comix.li:nxy5`):
 
 ```js
 {
-  source: 'comix.to',
+  source: 'comix.li',
   sourceId: 'nxy5',
-  sources: ['comix.to'],    // all sites this manga was tracked from (empty for imports)
+  sources: ['comix.li'],    // all sites this manga was tracked from (empty for imports)
   title: 'Jujutsu Kaisen Modulo',
   malId: 186597,            // MyAnimeList database ID (if known)
   malLookedUp: true,        // whether Jikan lookup has been attempted
@@ -130,7 +132,7 @@ Each tracked manga is stored under a composite key `source:sourceId` (e.g. `comi
 
 This extension:
 - Stores all reading data locally in your browser (`chrome.storage.local`).
-- Makes **optional** title-only lookups to the free [Jikan API](https://jikan.moe) (`api.jikan.moe`) to find MyAnimeList IDs for manga tracked from sites that don't embed MAL links. Only manga titles are sent — no reading history or personal data. This can be disabled in the popup settings.
+- Makes **optional** lookups to the free [Jikan API](https://jikan.moe) (`api.jikan.moe`): manga titles are sent to find missing MyAnimeList IDs, and MAL IDs are sent to fetch missing cover images. No reading history or personal data is sent. This can be disabled in the popup settings.
 - Collects **no analytics, telemetry, or tracking data**.
 - Only runs on sites granted host permissions in the manifest.
 
@@ -140,9 +142,9 @@ Uninstalling the extension clears all stored data.
 
 ### Run tests
 ```bash
-npm test          # 149 unit tests with node:test
+npm test          # unit tests with node:test
 ```
-Tests cover storage (migration, merge, rollback), MAL XML export/import, Jikan API client, both site adapters, background message routing, and pagination math.
+Tests cover storage (migration, merge, rollback), MAL XML export/import, Jikan API client, both site adapters, tracker retries, background message routing, and pagination math.
 
 ### Regenerate icons
 ```bash

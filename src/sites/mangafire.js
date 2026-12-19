@@ -3,11 +3,9 @@
 (() => {
   'use strict';
 
-  // MangaFire currently exposes both the legacy reader URL and title-based
-  // chapter URLs. Keep the legacy form for existing bookmarks.
-  const READ_RE = /^\/read\/([^/]+)\/([^/]+)\/chapter-([^/?#]+)/;
-  const TITLE_RE = /^\/title\/([^/]+)\/(\d+)(?:-chapter-([^/?#]+))?(?:\/|$)/;
-  const TITLE_CHAPTER_RE = /^\/title\/([^/]+)\/chapter\/(\d+)(?:\/|$)/;
+  // Current reader URL: /title/{titleKey}/chapter/{chapterId}
+  // chapterId is a short alphanumeric code (e.g. "z544x7x").
+  const CHAPTER_RE = /^\/title\/([^/]+)\/chapter\/([^/?#]+)\/?$/;
 
   const SOURCE = 'mangafire.to';
 
@@ -35,50 +33,10 @@
     return { sourceId: mangaSegment, slug: mangaSegment };
   }
 
-  // Common navigation/breadcrumb labels that are never manga titles.
-  const GENERIC_WORDS = new Set([
-    'series', 'manga', 'home', 'browse', 'reader', 'chapter', 'chapters',
-    'search', 'sign in', 'login', 'register', 'trending', 'latest', 'popular',
-    'new', 'hot', 'filter', 'az', 'list', 'page', 'next', 'prev', 'previous',
-    'all', 'top', 'read', 'info',
-  ]);
-
-  function isValidTitle(text) {
-    if (!text || text.length < 3) return false;
-    const lower = text.toLowerCase();
-    // Reject single generic words.
-    if (GENERIC_WORDS.has(lower)) return false;
-    if (lower.startsWith('chapter ') || lower.startsWith('vol ') || lower.startsWith('volume ')) return false;
-    return true;
-  }
-
-  // Try to extract the manga title from the rendered DOM.
-  function titleFromDOM(mangaSegment) {
-    try {
-      const links = document.querySelectorAll(
-        `a[href*="/manga/${mangaSegment}"],a[href*="/title/${mangaSegment}"]`
-      );
-      for (const link of links) {
-        const text = link.textContent.trim();
-        if (isValidTitle(text)) return text;
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  // Try to find the manga poster/cover image from the DOM.
-  function posterFromDOM(mangaSegment) {
-    try {
-      const link = document.querySelector(
-        `a[href*="/manga/${mangaSegment}"] img,a[href*="/title/${mangaSegment}"] img`
-      );
-      if (link && link.src && !link.src.includes('data:')) return link.src;
-    } catch (e) {}
-    return null;
-  }
-
   function parseChapterNumber(value) {
-    const match = String(value || '').match(/^(?:\d+(?:\.\d+)?|\.\d+)/);
+    if (value == null) return null;
+    if (typeof value === 'number') return isFinite(value) ? value : null;
+    const match = String(value).match(/^(?:\d+(?:\.\d+)?|\.\d+)/);
     if (!match) return null;
     const number = parseFloat(match[0]);
     return isFinite(number) ? number : null;
@@ -90,7 +48,7 @@
   }
 
   // Fallback title from document.title.
-  // Supports both the old "Title · Ch.N" form and the current
+  // Supports both the legacy "Title · Ch.N" form and the current
   // "Title - Chapter N" form.
   function titleFromDocTitle() {
     const t = (document.title || '').trim();
@@ -98,20 +56,52 @@
     return match && match[1].trim() ? match[1].trim() : null;
   }
 
-  // Extract chapter number from document.title for routes that do not encode
-  // the number, such as /title/{id-slug}/chapter/{chapterId}.
   function chapterFromDocTitle() {
     return chapterNumberFromText(document.title || '');
   }
 
-  // Some MangaFire pages keep the chapter number in a heading instead of the
-  // document title. Restrict the scan to likely chapter elements to avoid
-  // accidentally reading a number from an unrelated manga link.
+  // The new reader renders chapter information into a #syncData JSON script
+  // for MAL-Sync integration. It is updated on SPA navigation after the
+  // chapter data loads.
+  //
+  // Shape:
+  // { page: "chapter", number: 1190, name: "One Piece", manga_id: "dkw",
+  //   mal_id: "13", anilist_id: "30013", base_url, manga_url,
+  //   next_chapter_url, next_volume_url }
+  function readSyncData() {
+    try {
+      const el = document.getElementById('syncData');
+      if (!el || !el.textContent) return null;
+      const data = JSON.parse(el.textContent);
+      return data && typeof data === 'object' ? data : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function parseMalId(value) {
+    if (value == null || value === '') return null;
+    const id = parseInt(String(value), 10);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
+  // Reader markup only exists once the chapter data has finished loading.
+  // Used as a readiness signal and as a fallback when #syncData is absent.
+  function isReaderLoaded() {
+    try {
+      return !!document.querySelector('.reader-surface, .reader-nav__chapter, .reader-end__title');
+    } catch (e) {
+      return false;
+    }
+  }
+
   function chapterFromDOM() {
     try {
-      const nodes = document.querySelectorAll('h1,h2,h3,[class*="chapter"],[id*="chapter"]');
+      const nodes = document.querySelectorAll('.reader-nav__chapter, .reader-end__title, .reader-surface');
       for (const node of nodes) {
-        const number = chapterNumberFromText(node.textContent || '');
+        const aria = node.getAttribute ? (node.getAttribute('aria-label') || '') : '';
+        const text = (aria ? aria + ' ' : '') + (node.textContent || '');
+        const number = chapterNumberFromText(text);
         if (number != null) return number;
       }
     } catch (e) {}
@@ -126,83 +116,63 @@
     source: SOURCE,
 
     matchReader(pathname) {
-      return READ_RE.test(pathname) || TITLE_RE.test(pathname) || TITLE_CHAPTER_RE.test(pathname);
+      return CHAPTER_RE.test(pathname);
     },
 
     extract() {
-      // Legacy reader: /read/.../chapter-N
-      let m = location.pathname.match(READ_RE);
-      if (m) {
-        const mangaSegment = m[1];
-        const numStr = m[3];
-        const { sourceId, slug } = parseSegment(mangaSegment);
-        const chapterNumber = parseChapterNumber(numStr) || 0;
-        const title = titleFromDOM(mangaSegment) || titleFromDocTitle() || titleFromSlug(slug);
-        const chapterId = sourceId + ':' + numStr;
+      const m = location.pathname.match(CHAPTER_RE);
+      if (!m) return null;
 
-        return {
-          source: SOURCE,
-          sourceId,
-          title,
-          chapterId,
-          chapterNumber,
-          chapterNumberStr: numStr,
-          malId: null, malUrl: null,
-          poster: posterFromDOM(mangaSegment) || null,
-          mangaUrl: '/manga/' + mangaSegment,
-          detectedAt: Date.now(),
-        };
+      const titleKey = m[1];
+      const chapterCode = m[2];
+      const { sourceId, slug } = parseSegment(titleKey);
+
+      const sync = readSyncData();
+      const syncIsChapter = !!(sync && sync.page === 'chapter');
+      const syncMismatch = !!(sync && sync.manga_id && String(sync.manga_id) !== sourceId);
+
+      // A syncData blob from another title/route means the SPA is mid-
+      // transition; wait until the new chapter has loaded.
+      if (syncMismatch) return null;
+      if (sync && !syncIsChapter && !isReaderLoaded()) return null;
+
+      let title;
+      let chapterNumber;
+      let chapterNumberStr;
+      let malId = null;
+      let malUrl = null;
+
+      if (syncIsChapter) {
+        const number = parseChapterNumber(sync.number);
+        chapterNumber = number ?? chapterFromDocTitle() ?? chapterFromDOM() ?? 0;
+        chapterNumberStr = number != null ? String(number) : chapterNumberString(chapterNumber);
+        title = (typeof sync.name === 'string' && sync.name.trim())
+          || titleFromDocTitle()
+          || titleFromSlug(slug);
+        malId = parseMalId(sync.mal_id);
+        if (malId) malUrl = 'https://myanimelist.net/manga/' + malId + '/';
+      } else {
+        // No usable syncData yet. Only fall back if the reader DOM has
+        // actually rendered; otherwise return null so the tracker retries.
+        if (!isReaderLoaded()) return null;
+        chapterNumber = chapterFromDocTitle() ?? chapterFromDOM() ?? 0;
+        chapterNumberStr = chapterNumberString(chapterNumber);
+        title = titleFromDocTitle() || titleFromSlug(slug);
       }
 
-      // Current canonical reader: /title/{id-slug}/chapter/{chapterId}
-      m = location.pathname.match(TITLE_CHAPTER_RE);
-      if (m) {
-        const mangaSegment = m[1];
-        const chapterIdNum = m[2];
-        const { sourceId, slug } = parseSegment(mangaSegment);
-        const title = titleFromDOM(mangaSegment) || titleFromDocTitle() || titleFromSlug(slug);
-        const chapterNumber = chapterFromDocTitle() ?? chapterFromDOM() ?? 0;
-
-        return {
-          source: SOURCE,
-          sourceId,
-          title,
-          chapterId: sourceId + ':' + chapterIdNum,
-          chapterNumber,
-          chapterNumberStr: chapterNumberString(chapterNumber),
-          malId: null, malUrl: null,
-          poster: posterFromDOM(mangaSegment) || null,
-          mangaUrl: '/title/' + mangaSegment,
-          detectedAt: Date.now(),
-        };
-      }
-
-      // Title-based reader. The chapter number may be encoded as
-      // {chapterId}-chapter-{number}-{language}, or omitted in older URLs.
-      m = location.pathname.match(TITLE_RE);
-      if (m) {
-        const mangaSegment = m[1];
-        const chapterIdNum = m[2];
-        const { sourceId, slug } = parseSegment(mangaSegment);
-        const pathNumber = parseChapterNumber(m[3]);
-        const chapterNumber = pathNumber ?? chapterFromDocTitle() ?? chapterFromDOM() ?? 0;
-        const title = titleFromDOM(mangaSegment) || titleFromDocTitle() || titleFromSlug(slug);
-
-        return {
-          source: SOURCE,
-          sourceId,
-          title,
-          chapterId: sourceId + ':' + chapterIdNum,
-          chapterNumber,
-          chapterNumberStr: pathNumber != null ? String(pathNumber) : chapterNumberString(chapterNumber),
-          malId: null, malUrl: null,
-          poster: posterFromDOM(mangaSegment) || null,
-          mangaUrl: '/title/' + mangaSegment,
-          detectedAt: Date.now(),
-        };
-      }
-
-      return null;
+      return {
+        source: SOURCE,
+        sourceId,
+        title,
+        chapterId: sourceId + ':' + chapterCode,
+        chapterNumber,
+        chapterNumberStr,
+        malId,
+        malUrl,
+        poster: null,
+        mangaUrl: '/title/' + titleKey,
+        detectedAt: Date.now(),
+      };
     },
   };
 
@@ -211,18 +181,16 @@
   // Node.js test exports (module is undefined in browser === no-op).
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
-      READ_RE,
-      TITLE_RE,
-      TITLE_CHAPTER_RE,
+      CHAPTER_RE,
       parseSegment,
       parseChapterNumber,
+      parseMalId,
       titleFromSlug,
-      titleFromDOM,
       titleFromDocTitle,
       chapterFromDocTitle,
       chapterFromDOM,
-      isValidTitle,
-      posterFromDOM,
+      readSyncData,
+      isReaderLoaded,
       mangafireAdapter,
     };
   }
